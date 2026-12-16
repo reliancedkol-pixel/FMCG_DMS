@@ -90,7 +90,8 @@ function validateConnection(value) {
     ssl_mode: String(value?.ssl_mode || 'require'),
     connection_role: String(value?.connection_role || 'both'),
   };
-  if (!input.label || !input.host || !input.database_name || !input.username || !input.password) throw new Error('Name, host, database, username and password are required.');
+  const noAuthAllowed = input.provider === 'redis';
+  if (!input.label || !input.host || !input.database_name || (!noAuthAllowed && (!input.username || !input.password))) throw new Error('Name, host and database are required; credentials are required except for Redis.');
   if (!providers.includes(input.provider)) throw new Error('Unsupported database provider.');
   if (!roles.includes(input.connection_role)) throw new Error('Invalid connection purpose.');
   if (!sslModes.includes(input.ssl_mode)) throw new Error('Invalid SSL mode.');
