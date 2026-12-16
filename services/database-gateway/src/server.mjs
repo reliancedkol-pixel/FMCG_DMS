@@ -182,8 +182,12 @@ async function testDatabase(connection, password) {
     finally { await db.close(); }
   }
   if (provider === 'redis') {
+    const scheme = connection.ssl_mode === 'disable' ? 'redis' : 'rediss';
+    const credentials = connection.username || password
+      ? `${connection.username ? `${encodeURIComponent(connection.username)}:` : ''}${encodeURIComponent(password)}@`
+      : '';
     const url = connection.host.startsWith('redis://') || connection.host.startsWith('rediss://')
-      ? connection.host : `${connection.ssl_mode === 'disable' ? 'redis' : 'rediss'}://${connection.username ? `${encodeURIComponent(connection.username)}:` : ''}${encodeURIComponent(password)}@${connection.host}:${connection.port}`;
+      ? connection.host : `${scheme}://${credentials}${connection.host}:${connection.port}`;
     const client = createRedisClient({ url, socket: { connectTimeout: 10000, reconnectStrategy: false } });
     try { await client.connect(); const pong = await client.ping(); return { message: 'Redis connection successful.', serverVersion: 'PING/PONG', database: pong }; }
     finally { if (client.isOpen) await client.quit(); }
