@@ -7,9 +7,10 @@ The Database Manager centralizes multiple named database connections for the pla
 ## Included in this project
 
 - Global Super Admin-only navigation and page.
-- Connection registry for Supabase, Neon, PostgreSQL and MySQL, including edit/reconfigure and disable actions.
+- Extensible connection registry for Supabase, Neon, PostgreSQL, MySQL, MariaDB, MongoDB, Microsoft SQL Server, Oracle Database and Redis, including edit/reconfigure and disable actions.
 - Optional initial same-engine schema/data copy can be queued as soon as a new target connection passes its connection test and is saved; the admin must select the source and explicitly enable it.
-- Test-before-save and saved-connection test actions.
+- Test-before-save and saved-connection test actions through provider-specific drivers.
+- MariaDB, MongoDB, Microsoft SQL Server, Oracle Database and Redis currently have connection-test adapters only; native backup/migration is deliberately disabled until dedicated runners are validated.
 - Password encryption at rest using AES-256-GCM in the gateway.
 - Browser-safe connection metadata; password ciphertext is never returned by the API.
 - Backup job queue and encrypted private archive storage.
@@ -41,12 +42,15 @@ The browser never connects directly to a remote database and never receives a se
 
 ## Supported adapters
 
-| Provider | Test | Backup | Native same-engine migration | Current app cutover |
-|---|---|---|---|---|
-| Supabase | Yes | Yes, selected PostgreSQL schema | PostgreSQL family; destination must meet DMS auth schema prerequisites | Supported runtime remains Supabase |
-| Neon | Yes | Yes, selected PostgreSQL schema | PostgreSQL family after reviewed compatibility setup | Not enabled; app still requires Supabase Auth/PostgREST |
-| PostgreSQL | Yes | Yes, selected PostgreSQL schema | PostgreSQL family after reviewed compatibility setup | Not enabled; app still requires Supabase Auth/PostgREST |
-| MySQL | Yes | Yes, database dump | MySQL-to-MySQL | Not enabled; app schema and client are PostgreSQL/Supabase-specific |
+| Provider | Connection test | Backup / migration |
+|---|---|---|
+| Supabase, Neon, PostgreSQL | Yes | PostgreSQL native backup; same-family migration with DMS Auth prerequisites |
+| MySQL | Yes | Native backup and MySQL-to-MySQL migration |
+| MariaDB | Yes | Not enabled yet |
+| MongoDB | Yes (ping) | Not enabled yet |
+| Microsoft SQL Server | Yes (version query) | Not enabled yet |
+| Oracle Database | Yes (version query) | Not enabled yet |
+| Redis | Yes (PING) | Not enabled yet |
 
 Cross-engine PostgreSQL ↔ MySQL migration is blocked. It would otherwise risk losing behavior in generated columns, numeric/date semantics, constraints, indexes, triggers, procedures, grants, and Row Level Security.
 
