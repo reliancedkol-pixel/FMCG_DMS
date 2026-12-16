@@ -33,7 +33,7 @@ const emptyDraft: Draft = {
 };
 
 const providerNames: Record<Provider, string> = {
-  supabase: 'Supabase', neon: 'Neon', postgresql: 'PostgreSQL', mysql: 'MySQL',
+  supabase: 'Supabase', neon: 'Neon', postgresql: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB', mongodb: 'MongoDB', sqlserver: 'Microsoft SQL Server', oracle: 'Oracle Database', redis: 'Redis',
 };
 
 const jobLabels: Record<string, string> = {
@@ -110,10 +110,10 @@ export default function DatabaseManagerPage() {
   const compatibleMigration = useMemo(() => {
     const source = connections.find(c => c.id === sourceId);
     const target = connections.find(c => c.id === targetId);
-    return Boolean(source && target && ((['mysql','mariadb'].includes(source.provider)) === (['mysql','mariadb'].includes(target.provider)) && ['supabase','neon','postgresql'].includes(source.provider) === ['supabase','neon','postgresql'].includes(target.provider)));
+    return Boolean(source && target && ((['supabase','neon','postgresql'].includes(source.provider) && ['supabase','neon','postgresql'].includes(target.provider)) || (source.provider === 'mysql' && target.provider === 'mysql')));
   }, [connections, sourceId, targetId]);
   const selectedTarget = connections.find(c => c.id === targetId);
-  const initialCopySources = connections.filter(c => ((['mysql','mariadb'].includes(draft.provider)) === (['mysql','mariadb'].includes(c.provider)) && ['supabase','neon','postgresql'].includes(draft.provider) === ['supabase','neon','postgresql'].includes(c.provider)) && ['source','both'].includes(c.connection_role));
+  const initialCopySources = connections.filter(c => ((['supabase','neon','postgresql'].includes(draft.provider) && ['supabase','neon','postgresql'].includes(c.provider)) || (draft.provider === 'mysql' && c.provider === 'mysql')) && ['source','both'].includes(c.connection_role));
   const completedJobs = jobs.filter(j => j.status === 'completed').length;
   const activeJobs = jobs.filter(j => ['queued', 'running'].includes(j.status)).length;
 
@@ -292,7 +292,7 @@ export default function DatabaseManagerPage() {
           <div className="callout warning"><AlertTriangle size={17}/><span>The native migration replaces matching target objects. PostgreSQL-to-PostgreSQL copies the selected schema; MySQL-to-MySQL copies the configured database. Take a separate target backup first. For PostgreSQL, target Auth user IDs already referenced by the app must exist before migration; Auth passwords/users, Storage objects, Edge Functions, API keys, project settings and external integrations are not copied by this job.</span></div>
           <label className="form-field"><span>Type the destination database name to confirm *</span><input value={confirmDatabase} onChange={e=>setConfirmDatabase(e.target.value)} placeholder={selectedTarget?.database_name ?? 'Destination database name'} required disabled={!selectedTarget}/></label>
           <button className="button primary" type="submit" disabled={busyJob || !sourceId || !targetId || !compatibleMigration || !selectedTarget || confirmDatabase !== selectedTarget.database_name}><ArrowLeftRight size={15}/> {busyJob ? 'Queueing migration…' : 'Start schema + data migration'}</button>
-          {!compatibleMigration && (sourceId || targetId) && <p className="form-note">Select a source and destination from the same engine family. PostgreSQL ↔ MySQL conversion is not enabled.</p>}
+          {!compatibleMigration && (sourceId || targetId) && <p className="form-note">Select PostgreSQL-family to PostgreSQL-family or MySQL to MySQL. Other providers are connection-test only.</p>}
         </form>
       </div>
       <div className="content-card db-migration-checklist"><h3>Cutover checklist</h3><p>Do not point the live app at a new database until every required service has been migrated and tested.</p>
