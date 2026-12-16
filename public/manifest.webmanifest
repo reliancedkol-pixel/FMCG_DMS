@@ -1,0 +1,9 @@
+{
+  "name": "FMCG Distribution Management System",
+  "short_name": "FMCG DMS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f7fb",
+  "theme_color": "#12233f",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
