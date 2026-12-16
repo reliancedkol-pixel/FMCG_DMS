@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { useAuth } from '../auth/AuthProvider';
 import { supabase } from '../lib/supabase';
 
-type Provider = 'supabase' | 'neon' | 'postgresql' | 'mysql';
+type Provider = 'supabase' | 'neon' | 'postgresql' | 'mysql' | 'mariadb' | 'mongodb' | 'sqlserver' | 'oracle' | 'redis';
 type Connection = {
   id: string; label: string; provider: Provider; host: string; port: number; database_name: string;
   schema_name: string; username: string; ssl_mode: string; connection_role: string; is_active: boolean;
@@ -110,19 +110,19 @@ export default function DatabaseManagerPage() {
   const compatibleMigration = useMemo(() => {
     const source = connections.find(c => c.id === sourceId);
     const target = connections.find(c => c.id === targetId);
-    return Boolean(source && target && ((source.provider === 'mysql') === (target.provider === 'mysql')));
+    return Boolean(source && target && ((['mysql','mariadb'].includes(source.provider)) === (['mysql','mariadb'].includes(target.provider)) && ['supabase','neon','postgresql'].includes(source.provider) === ['supabase','neon','postgresql'].includes(target.provider)));
   }, [connections, sourceId, targetId]);
   const selectedTarget = connections.find(c => c.id === targetId);
-  const initialCopySources = connections.filter(c => ((draft.provider === 'mysql') === (c.provider === 'mysql')) && ['source','both'].includes(c.connection_role));
+  const initialCopySources = connections.filter(c => ((['mysql','mariadb'].includes(draft.provider)) === (['mysql','mariadb'].includes(c.provider)) && ['supabase','neon','postgresql'].includes(draft.provider) === ['supabase','neon','postgresql'].includes(c.provider)) && ['source','both'].includes(c.connection_role));
   const completedJobs = jobs.filter(j => j.status === 'completed').length;
   const activeJobs = jobs.filter(j => ['queued', 'running'].includes(j.status)).length;
 
   const changeProvider = (provider: Provider) => {
     setDraft(current => ({
       ...current, provider,
-      port: provider === 'mysql' ? '3306' : '5432',
-      database_name: provider === 'mysql' ? '' : 'postgres',
-      username: provider === 'mysql' ? '' : 'postgres',
+      port: ({ mysql: '3306', mariadb: '3306', mongodb: '27017', sqlserver: '1433', oracle: '1521', redis: '6379' } as Record<string,string>)[provider] || '5432',
+      database_name: provider === 'redis' ? '0' : (['mysql','mariadb','mongodb','sqlserver','oracle'].includes(provider) ? '' : 'postgres'),
+      username: ['mysql','mariadb','mongodb','sqlserver','oracle','redis'].includes(provider) ? '' : 'postgres',
     }));
     setInitialCopy(false); setCopyFromConnectionId(''); setAutoCopyConfirm('');
   };
@@ -313,7 +313,7 @@ export default function DatabaseManagerPage() {
       <form onSubmit={saveConnection}>
         <div className="modal-body"><div className="form-grid">
           <label className="form-field"><span>Connection name *</span><input value={draft.label} onChange={e=>setDraft({...draft,label:e.target.value})} placeholder="Primary production database" required/></label>
-          <label className="form-field"><span>Database provider *</span><select value={draft.provider} onChange={e=>changeProvider(e.target.value as Provider)}><option value="supabase">Supabase</option><option value="neon">Neon</option><option value="postgresql">PostgreSQL</option><option value="mysql">MySQL</option></select></label>
+          <label className="form-field"><span>Database provider *</span><select value={draft.provider} onChange={e=>changeProvider(e.target.value as Provider)}><option value="supabase">Supabase</option><option value="neon">Neon</option><option value="postgresql">PostgreSQL</option><option value="mysql">MySQL</option><option value="mariadb">MariaDB</option><option value="mongodb">MongoDB</option><option value="sqlserver">Microsoft SQL Server</option><option value="oracle">Oracle Database</option><option value="redis">Redis</option></select></label>
           <label className="form-field"><span>Host *</span><input value={draft.host} onChange={e=>setDraft({...draft,host:e.target.value})} placeholder="db.example.com" required/></label>
           <label className="form-field"><span>Port *</span><input value={draft.port} onChange={e=>setDraft({...draft,port:e.target.value})} type="number" min="1" max="65535" required/></label>
           <label className="form-field"><span>Database name *</span><input value={draft.database_name} onChange={e=>setDraft({...draft,database_name:e.target.value})} required/></label>
@@ -328,7 +328,7 @@ export default function DatabaseManagerPage() {
           {initialCopy && <><label className="form-field"><span>Copy data from existing connection *</span><select value={copyFromConnectionId} onChange={e=>setCopyFromConnectionId(e.target.value)} required><option value="">Select source database</option>{initialCopySources.map(c=><option key={c.id} value={c.id}>{c.label} · {providerNames[c.provider]} · {c.database_name}</option>)}</select></label><label className="form-field"><span>Type the destination database name to confirm initial copy *</span><input value={autoCopyConfirm} onChange={e=>setAutoCopyConfirm(e.target.value)} placeholder={draft.database_name} required/></label></>}
         </div>}
         <div className="db-secret-note"><KeyRound size={16}/><span>Password is encrypted with AES-256-GCM in the gateway before it is stored. The app never displays or reads back the saved password.</span></div>
-        {draft.provider !== 'supabase' && <div className="callout warning"><CircleHelp size={17}/><span>{draft.provider === 'mysql' ? 'MySQL is currently supported for connection tests and native backup operations. Cross-engine migration into the DMS requires a schema conversion and application API adapter.' : 'This PostgreSQL connection can be used as a backup or migration destination. Live DMS cutover requires a compatible authentication and data API layer.'}</span></div>}
+        {draft.provider !== 'supabase' && <div className="callout warning"><CircleHelp size={17}/><span>{['supabase','neon','postgresql'].includes(draft.provider) ? 'PostgreSQL-family native backups and same-family migrations are available. Live DMS cutover still requires the Supabase-compatible authentication and API layer.' : ['mysql','mariadb'].includes(draft.provider) ? 'MySQL has native backup and same-family migration. MariaDB is currently connection-test only.' : 'This provider is currently supported for secure connection storage and live connection testing only. Native backup, restore and migration will be enabled after provider-specific runners are implemented and tested.'}</span></div>}
         </div>
         <div className="modal-footer"><button type="button" className="button secondary" onClick={()=>void testDraft()} disabled={saving}><Unplug size={15}/> Test connection</button><button type="button" className="button ghost" onClick={()=>{setModalOpen(false);setEditingConnectionId('');setInitialCopy(false);setCopyFromConnectionId('');setAutoCopyConfirm('');}}>Cancel</button><button type="submit" className="button primary" disabled={saving || (initialCopy && (!copyFromConnectionId || autoCopyConfirm !== draft.database_name))}>{saving?<LoaderCircle size={15} className="spin"/>:<Check size={15}/>} {editingConnectionId ? 'Update connection' : 'Save connection'}</button></div>
       </form>
