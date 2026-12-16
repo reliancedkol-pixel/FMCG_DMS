@@ -5,6 +5,10 @@ import helmet from 'helmet';
 import { createClient } from '@supabase/supabase-js';
 import { Client as PgClient } from 'pg';
 import mysql from 'mysql2/promise';
+import { MongoClient } from 'mongodb';
+import sql from 'mssql';
+import oracledb from 'oracledb';
+import { createClient as createRedisClient } from 'redis';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -71,7 +75,7 @@ function safeError(error) {
 }
 
 function validateConnection(value) {
-  const providers = ['supabase', 'neon', 'postgresql', 'mysql'];
+  const providers = ['supabase', 'neon', 'postgresql', 'mysql', 'mariadb', 'mongodb', 'sqlserver', 'oracle', 'redis'];
   const roles = ['source', 'target', 'both'];
   const sslModes = ['require', 'verify-full', 'disable'];
   const input = {
@@ -129,20 +133,61 @@ function mysqlConfig(connection, password) {
   };
 }
 
+const providerRegistry = {
+  supabase: { family: 'postgres', backup: true, migration: true, label: 'Supabase' },
+  neon: { family: 'postgres', backup: true, migration: true, label: 'Neon' },
+  postgresql: { family: 'postgres', backup: true, migration: true, label: 'PostgreSQL' },
+  mysql: { family: 'mysql', backup: true, migration: true, label: 'MySQL' },
+  mariadb: { family: 'mysql', backup: false, migration: false, label: 'MariaDB (connection test only)' },
+  mongodb: { family: 'mongodb', backup: false, migration: false, label: 'MongoDB (connection test only)' },
+  sqlserver: { family: 'sqlserver', backup: false, migration: false, label: 'Microsoft SQL Server (connection test only)' },
+  oracle: { family: 'oracle', backup: false, migration: false, label: 'Oracle Database (connection test only)' },
+  redis: { family: 'redis', backup: false, migration: false, label: 'Redis (connection test only)' },
+};
+
 async function testDatabase(connection, password) {
-  if (connection.provider === 'mysql') {
+  const provider = connection.provider;
+  if (provider === 'mysql' || provider === 'mariadb') {
     const db = await mysql.createConnection(mysqlConfig(connection, password));
     try {
       const [rows] = await db.query('SELECT VERSION() AS version, DATABASE() AS database_name');
-      return { message: 'MySQL connection successful.', serverVersion: rows[0]?.version, database: rows[0]?.database_name };
+      return { message: `${providerRegistry[provider].label} connection successful.`, serverVersion: rows[0]?.version, database: rows[0]?.database_name };
     } finally { await db.end(); }
   }
-  const db = new PgClient(pgConfig(connection, password));
-  await db.connect();
-  try {
-    const result = await db.query('select version() as version, current_database() as database_name, current_schema() as schema_name');
-    return { message: 'PostgreSQL connection successful.', serverVersion: result.rows[0]?.version, database: result.rows[0]?.database_name, schema: result.rows[0]?.schema_name };
-  } finally { await db.end(); }
+  if (['supabase', 'neon', 'postgresql'].includes(provider)) {
+    const db = new PgClient(pgConfig(connection, password));
+    await db.connect();
+    try {
+      const result = await db.query('select version() as version, current_database() as database_name, current_schema() as schema_name');
+      return { message: `${providerRegistry[provider].label} connection successful.`, serverVersion: result.rows[0]?.version, database: result.rows[0]?.database_name, schema: result.rows[0]?.schema_name };
+    } finally { await db.end(); }
+  }
+  if (provider === 'mongodb') {
+    const uri = connection.host.startsWith('mongodb://') || connection.host.startsWith('mongodb+srv://')
+      ? connection.host : `mongodb://${encodeURIComponent(connection.username)}:${encodeURIComponent(password)}@${connection.host}:${connection.port}/${encodeURIComponent(connection.database_name)}?authSource=admin`;
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000, connectTimeoutMS: 10000, tls: connection.ssl_mode !== 'disable' });
+    try { await client.connect(); const result = await client.db(connection.database_name).command({ ping: 1 }); return { message: 'MongoDB connection successful.', database: connection.database_name, ping: result.ok === 1 }; }
+    finally { await client.close(); }
+  }
+  if (provider === 'sqlserver') {
+    const pool = await sql.connect({ server: connection.host, port: Number(connection.port), database: connection.database_name, user: connection.username, password, connectionTimeout: 10000, requestTimeout: 20000, options: { encrypt: connection.ssl_mode !== 'disable', trustServerCertificate: connection.ssl_mode !== 'verify-full' } });
+    try { const result = await pool.request().query('SELECT @@VERSION AS version, DB_NAME() AS database_name'); return { message: 'Microsoft SQL Server connection successful.', serverVersion: result.recordset[0]?.version, database: result.recordset[0]?.database_name }; }
+    finally { await pool.close(); }
+  }
+  if (provider === 'oracle') {
+    const connectionString = `${connection.host}:${connection.port}/${connection.database_name}`;
+    const db = await oracledb.getConnection({ user: connection.username, password, connectString: connectionString, connectTimeout: 10 });
+    try { const result = await db.execute('SELECT * FROM v$version WHERE banner LIKE \'Oracle%\' FETCH FIRST 1 ROWS ONLY'); return { message: 'Oracle Database connection successful.', serverVersion: result.rows?.[0]?.[0] || 'Connected', database: connection.database_name }; }
+    finally { await db.close(); }
+  }
+  if (provider === 'redis') {
+    const url = connection.host.startsWith('redis://') || connection.host.startsWith('rediss://')
+      ? connection.host : `${connection.ssl_mode === 'disable' ? 'redis' : 'rediss'}://${connection.username ? `${encodeURIComponent(connection.username)}:` : ''}${encodeURIComponent(password)}@${connection.host}:${connection.port}`;
+    const client = createRedisClient({ url, socket: { connectTimeout: 10000, reconnectStrategy: false } });
+    try { await client.connect(); const pong = await client.ping(); return { message: 'Redis connection successful.', serverVersion: 'PING/PONG', database: pong }; }
+    finally { if (client.isOpen) await client.quit(); }
+  }
+  throw new Error('No connection adapter is registered for this provider.');
 }
 
 async function requireGlobalAdmin(req, res, next) {
@@ -207,6 +252,7 @@ function runCommand(command, args, env, timeoutMs = 6 * 60 * 60 * 1000) {
 }
 
 async function runDump(connection, password, directory) {
+  if (!providerRegistry[connection.provider]?.backup) throw new Error(`${providerRegistry[connection.provider]?.label || connection.provider} connections can be tested and stored, but native backup is not enabled yet.`);
   const fileBase = `database-${Date.now()}`;
   if (connection.provider === 'mysql') {
     const file = join(directory, `${fileBase}.sql.gz`);
@@ -414,9 +460,13 @@ async function executeMigration(job) {
     await updateJob(job.id, { status: 'running', progress_percent: 5, started_at: new Date().toISOString() });
     const source = await getConnection(job.source_connection_id);
     const target = await getConnection(job.target_connection_id);
-    if (source.provider === 'mysql' && target.provider === 'mysql') await runMysqlMigration(source, target, directory);
-    else if (source.provider !== 'mysql' && target.provider !== 'mysql') await runPostgresMigration(source, target, directory);
-    else throw new Error('Cross-engine PostgreSQL ↔ MySQL migration is not enabled. A verified type, constraint, routine, trigger and permission conversion layer is required.');
+    const sourceAdapter = providerRegistry[source.provider];
+    const targetAdapter = providerRegistry[target.provider];
+    if (!sourceAdapter?.migration || !targetAdapter?.migration) throw new Error('Native migration is not enabled for one or both selected providers. Connections can still be tested and stored; use a supported native engine pair.');
+    if (sourceAdapter.family !== targetAdapter.family) throw new Error('Cross-engine migration is not enabled. A verified schema, data-type, constraint, routine, trigger and permission conversion layer is required.');
+    if (sourceAdapter.family === 'mysql') await runMysqlMigration(source, target, directory);
+    else if (sourceAdapter.family === 'postgres') await runPostgresMigration(source, target, directory);
+    else throw new Error('No native migration runner is registered for this database family.');
     await updateJob(job.id, {
       status: 'completed', progress_percent: 100, completed_at: new Date().toISOString(),
       result: { message: 'Native database migration completed. Validate application behavior and all managed platform services before changing live traffic.', sourceProvider: source.provider, targetProvider: target.provider, schema: source.schema_name, includesManagedAuthUsers: false, includesStorageObjects: false },
